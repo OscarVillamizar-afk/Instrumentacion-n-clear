@@ -1,27 +1,26 @@
 ==========================================================================
 TABLA 1: coeficientes de atenuación del NaI a 662 keV (rho = 3.67 g/cm^3)
 proceso    mu/rho (cm2/g)      mu (1/cm) P (en 1 paso)
-f                 0.01103        0.04047       0.1434
-C                 0.06586        0.24171       0.8566
-f + C             0.07689        0.28217            1
+f                 0.00862        0.03165       0.1166
+C                 0.06531        0.23971       0.8834
+f + C             0.07394        0.27135            1
 mu/rho total de NIST (Na + I, aditividad, interpolado a 662 keV): 0.07689 cm2/g
-*** ADVERTENCIA: la separación f / C es PROVISIONAL (Klein-Nishina + resto hasta el total).
-    Reemplácela con los valores de NIST XCOM (--mu-foto, --mu-compton, en cm2/g). ***
 --------------------------------------------------------------------------
 TABLA 2: longitud de atenuación
               mu (1/cm)    lambda (cm)     t/lambda
-f               0.04047        24.7122       0.3083
-C               0.24171         4.1372       1.8418
-total           0.28217         3.5439       2.1502
-t = 7.62 cm;  P_int = 1 - exp(-mu t) = 0.8835;  P_paso = 0.1165
-Modelo B con estos mu:  P_f = -0.2347,  P_C = 0.3415,  P_0 = 0.8932  (suman 1.0000)
+f               0.03165        31.5992       0.2411
+C               0.23971         4.1718       1.8266
+total           0.27135         3.6852       2.0677
+t = 7.62 cm;  P_int = 1 - exp(-mu t) = 0.8735;  P_paso = 0.1265
+Modelo B: diagnóstico omitido; la expresión anterior producía probabilidades negativas.
+           Para implementarlo correctamente se necesita la definición exacta del enunciado.
 ==========================================================================
 Simulación: N = 1000000 fotones
-  pasan derecho: 116040 (11.60 %)   interactúan: 883960 (88.40 %)
-  fotoeléctrico: 126564 (14.32 % de las interacciones)   Compton: 757396 (85.68 %)
+  pasan derecho: 126163 (12.62 %)   interactúan: 873837 (87.38 %)
+  fotoeléctrico: 101671 (11.64 % de las interacciones)   Compton: 772166 (88.36 %)
   borde Compton teórico: 477.65 keV
-Punto 5: chi2/nu entre el histograma Compton simulado y la ec. (7) = 2.71 (477 canales)
-         cuentas en el fotopico (canal 662): 126564
+Punto 5: chi2/nu entre el histograma Compton simulado y la ec. (7) = 0.96 (479 canales)
+         cuentas en el fotopico (canal 662): 101671
 Punto 7a: altura máxima del fondo Compton experimental (suavizada, 100-400 keV) = 1756.8 cuentas/canal
-          factor de normalización de la simulación = 0.3219
-          fotopico: canal experimental 228, canal simulado 226 (662 keV -> canal 225.1 con la calibración dada)
+          factor de normalización de la simulación = 0.3172
+          fotopico: canal experimental 228, canal simulado 226 (662 keV -> canal 225.1; ventana +/- 21 canales)

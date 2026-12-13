@@ -171,6 +171,13 @@ def dsigma_dEe(Ee, E=E_GAMMA):
     return 2 + e**2 / (g**2 * (1 - e) ** 2) + e / (1 - e) * (e - 2 / g)
 
 
+def integrar_trapecios(y, x):
+    """Integra con la API disponible en cada versión compatible de NumPy."""
+    if hasattr(np, "trapezoid"):
+        return np.trapezoid(y, x)
+    return np.trapz(y, x)
+
+
 def construir_cdf_compton(paso=0.02):
     """CDF de la ec. (7), integrada numéricamente en una malla fina de energía."""
     EC = borde_compton()
@@ -335,10 +342,10 @@ def main():
     k = np.arange(0, int(np.ceil(borde_compton())) + 1)
     # Integración numérica compatible con NumPy 1.x y 2.x.
     energia_total = np.linspace(0.0, borde_compton(), 200001)
-    integral_total = np.trapz(dsigma_dEe(energia_total), energia_total)
+    integral_total = integrar_trapecios(dsigma_dEe(energia_total), energia_total)
     # Cuentas esperadas por canal: integral de la distribución teórica en cada bin.
     esp = np.array([
-        np.trapz(
+        integrar_trapecios(
             dsigma_dEe(np.linspace(max(kk - 0.5, 0.0), min(kk + 0.5, borde_compton()), 201)),
             np.linspace(max(kk - 0.5, 0.0), min(kk + 0.5, borde_compton()), 201)
         )
