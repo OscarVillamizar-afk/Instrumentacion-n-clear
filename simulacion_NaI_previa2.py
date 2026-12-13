@@ -211,11 +211,8 @@ def fwhm_keV(E):
 
 
 def aplicar_fwhm(E, es_foto, rng):
-    """Paso V: E -> N(E, sigma = FWHM(E)/2.35). A los eventos Compton (discretos en canales de
-    1 keV) se les suma un jitter uniforme de +-0.5 keV para que no queden anclados a la rejilla."""
-    E1 = E.copy()
-    E1[~es_foto] += rng.uniform(-0.5, 0.5, size=int((~es_foto).sum()))
-    E1 = np.maximum(E1, 0.0)
+    """Paso V: aplica la resolución gaussiana a energías ya muestreadas continuamente."""
+    E1 = np.maximum(E.copy(), 0.0)
     sigma = fwhm_keV(E1) / 2.35
     E2 = rng.normal(E1, sigma)
     return E2[E2 >= 0.0]                                   # no hay energías negativas
@@ -334,7 +331,8 @@ def main():
     np.savez(out / "espectros_simulados.npz", ideal=h_ideal, fwhm_1keV=h_fwhm, fwhm_calexp=h_cal)
 
     # ---- Punto 5: región Compton vs ec. (7) ----
-    k = np.arange(0, int(np.floor(borde_compton())) + 1)  # incluye el último canal hasta el borde
+    # El último canal parcial también debe incluirse (p. ej., canal 478 para E_C=477.65 keV).
+    k = np.arange(0, int(np.ceil(borde_compton())) + 1)
     # Integración numérica compatible con NumPy 1.x y 2.x.
     energia_total = np.linspace(0.0, borde_compton(), 200001)
     integral_total = np.trapz(dsigma_dEe(energia_total), energia_total)
