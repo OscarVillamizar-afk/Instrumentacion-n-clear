@@ -69,8 +69,8 @@ RHO_NAI = 3.67             # g/cm^3, densidad del NaI(Tl) (hojas técnicas de fa
 ME_C2 = 510.999            # keV
 
 # Valores de XCOM para NaI a 0.662 MeV (cm^2/g). None -> estimación provisional.
-MU_RHO_FOTO_XCOM = None
-MU_RHO_COMPTON_XCOM = None
+MU_RHO_FOTO_XCOM = 0.008623  # cm^2/g, interpolado log-log a 0.662 MeV desde XCOM
+MU_RHO_COMPTON_XCOM = 0.065315  # cm^2/g, dispersión incoherente, interpolado log-log
 
 # Canales de la simulación "ideal" (punto 5): 800 canales de 1 keV, a0 = 0, a1 = 1 keV/canal
 N_CANALES_IDEAL = 800
@@ -147,6 +147,10 @@ def coeficientes(mu_foto_rho=None, mu_compton_rho=None):
         provisional = True
         mu_compton_rho = sigma_klein_nishina(E_GAMMA) * electrones_por_gramo()
         mu_foto_rho = max(mu_tot_rho - mu_compton_rho, 1e-4)
+    if not np.isfinite(mu_foto_rho) or not np.isfinite(mu_compton_rho):
+        raise ValueError("Los coeficientes másicos deben ser números finitos.")
+    if mu_foto_rho <= 0 or mu_compton_rho <= 0:
+        raise ValueError("Los coeficientes másicos fotoeléctrico y Compton deben ser positivos.")
     return dict(
         mu_f_rho=mu_foto_rho, mu_C_rho=mu_compton_rho, mu_tot_rho_nist=mu_tot_rho,
         mu_f=mu_foto_rho * RHO_NAI, mu_C=mu_compton_rho * RHO_NAI, provisional=provisional,
@@ -244,8 +248,13 @@ def cargar_experimental(carpeta):
         return None
     c, s = leer_espectro(f_src)
     c2, b = leer_espectro(f_bkg)
-    n = min(len(s), len(b))
-    return c[:n], s[:n] - b[:n], np.sqrt(s[:n] + b[:n])   # neto, incertidumbre
+    if len(c) == 0 or len(c2) == 0:
+        raise ValueError("Uno de los espectros experimentales está vacío o no pudo leerse.")
+    if len(c) != len(c2) or not np.array_equal(c, c2):
+        raise ValueError("Los espectros de fuente y fondo no tienen exactamente los mismos canales.")
+    if np.any(s < 0) or np.any(b < 0):
+        raise ValueError("Se encontraron cuentas negativas en los espectros de entrada.")
+    return c, s - b, np.sqrt(s + b)   # neto, incertidumbre
 
 
 def suavizar(y, m=5):
@@ -275,6 +284,8 @@ def main():
     ap.add_argument("--mu-compton", type=float, default=None)
     ap.add_argument("--sin-graficas", action="store_true")
     a = ap.parse_args()
+    if a.n <= 0:
+        ap.error("--n debe ser un entero positivo.")
 
     out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(a.semilla)
@@ -324,12 +335,19 @@ def main():
     np.savez(out / "espectros_simulados.npz", ideal=h_ideal, fwhm_1keV=h_fwhm, fwhm_calexp=h_cal)
 
     # ---- Punto 5: región Compton vs ec. (7) ----
-    k = np.arange(0, int(borde_compton()))            # canales completamente dentro de [0, E_C)
-    fino = np.linspace(-0.5, borde_compton(), 200001)
-    area = np.trapezoid(dsigma_dEe(fino), fino)
-    # cuentas esperadas por canal: n_C * integral de P sobre el canal / integral total
-    esp = np.array([np.trapezoid(dsigma_dEe(np.linspace(max(kk - .5, 0), kk + .5, 201)), np.linspace(max(kk - .5, 0), kk + .5, 201)) for kk in k])
-    esp *= c["n_C"] / np.trapezoid(dsigma_dEe(np.linspace(0, borde_compton(), 200001)), np.linspace(0, borde_compton(), 200001))
+    k = np.arange(0, int(np.floor(borde_compton())) + 1)  # incluye el último canal hasta el borde
+    # Integración numérica compatible con NumPy 1.x y 2.x.
+    energia_total = np.linspace(0.0, borde_compton(), 200001)
+    integral_total = np.trapz(dsigma_dEe(energia_total), energia_total)
+    # Cuentas esperadas por canal: integral de la distribución teórica en cada bin.
+    esp = np.array([
+        np.trapz(
+            dsigma_dEe(np.linspace(max(kk - 0.5, 0.0), min(kk + 0.5, borde_compton()), 201)),
+            np.linspace(max(kk - 0.5, 0.0), min(kk + 0.5, borde_compton()), 201)
+        )
+        for kk in k
+    ])
+    esp *= c["n_C"] / integral_total
     obs = h_ideal[: len(k)].astype(float)
     sel = esp > 20
     chi2 = np.sum((obs[sel] - esp[sel]) ** 2 / esp[sel]) / (sel.sum() - 1)
@@ -346,16 +364,20 @@ def main():
         E_exp = CAL_NAI[0] + CAL_NAI[1] * ch
         # punto 7a: normalizar a la altura máxima del fondo Compton experimental
         ventana_c = (ch >= (VENTANA_COMPTON_KEV[0] - CAL_NAI[0]) / CAL_NAI[1]) & (ch <= (VENTANA_COMPTON_KEV[1] - CAL_NAI[0]) / CAL_NAI[1])
+        if not np.any(ventana_c):
+            raise ValueError("El espectro experimental no contiene canales dentro de la ventana Compton definida.")
         max_exp = suavizar(neto)[ventana_c].max()
         canales_sim = np.arange(N_CANALES_EXP)
         ventana_s = (canales_sim >= (VENTANA_COMPTON_KEV[0] - CAL_NAI[0]) / CAL_NAI[1]) & (canales_sim <= (VENTANA_COMPTON_KEV[1] - CAL_NAI[0]) / CAL_NAI[1])
         max_sim = suavizar(h_cal.astype(float))[ventana_s].max()
+        if max_sim <= 0 or max_exp <= 0:
+            raise ValueError("No se puede normalizar: la altura máxima Compton experimental o simulada no es positiva.")
         factor = max_exp / max_sim
         pr("Punto 7a: altura máxima del fondo Compton experimental (suavizada, %.0f-%.0f keV) = %.1f cuentas/canal" % (VENTANA_COMPTON_KEV[0], VENTANA_COMPTON_KEV[1], max_exp))
         pr("          factor de normalización de la simulación = %.4g" % factor)
         # posiciones de los fotopicos
-        c_exp_pico = ch[np.argmax(neto[(ch > 150)])] if np.any(ch > 150) else np.nan
-        c_exp_pico = ch[ch > 150][np.argmax(neto[ch > 150])]
+        mascara_pico = ch > 150
+        c_exp_pico = ch[mascara_pico][np.argmax(neto[mascara_pico])] if np.any(mascara_pico) else np.nan
         c_sim_pico = canales_sim[canales_sim > 150][np.argmax(h_cal[canales_sim > 150])]
         pr("          fotopico: canal experimental %d, canal simulado %d (662 keV -> canal %.1f con la calibración dada)" % (c_exp_pico, c_sim_pico, (E_GAMMA - CAL_NAI[0]) / CAL_NAI[1]))
 
