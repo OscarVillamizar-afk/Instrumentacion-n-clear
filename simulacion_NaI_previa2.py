@@ -171,13 +171,16 @@ def dsigma_dEe(Ee, E=E_GAMMA):
     return 2 + e**2 / (g**2 * (1 - e) ** 2) + e / (1 - e) * (e - 2 / g)
 
 
-def construir_cdf_compton(ancho_canal=1.0):
-    """Función acumulativa discreta de la ec. (7) sobre canales de 1 keV desde 0 hasta E_C."""
+def construir_cdf_compton(paso=0.02):
+    """CDF de la ec. (7), integrada numéricamente en una malla fina de energía."""
     EC = borde_compton()
-    k = np.arange(0, int(np.floor(EC / ancho_canal)) + 1)
-    energias = k * ancho_canal
-    p = dsigma_dEe(energias)
-    cdf = np.cumsum(p)
+    n = int(np.ceil(EC / paso))
+    energias = np.linspace(0.0, EC, n + 1)
+    densidad = np.maximum(dsigma_dEe(energias), 0.0)
+    areas = 0.5 * (densidad[:-1] + densidad[1:]) * np.diff(energias)
+    cdf = np.concatenate(([0.0], np.cumsum(areas)))
+    if not np.isfinite(cdf[-1]) or cdf[-1] <= 0:
+        raise ValueError("No se pudo construir la CDF Compton: integral no positiva.")
     cdf /= cdf[-1]
     return energias, cdf
 
@@ -199,9 +202,7 @@ def simular(N, mu_f, mu_C, rng):
     E = np.empty(n_int)
     E[es_foto] = E_GAMMA                                   # Paso III
     energias_k, cdf = construir_cdf_compton()              # Paso IV
-    idx = np.searchsorted(cdf, rng.random(n_C))
-    idx = np.minimum(idx, len(energias_k) - 1)
-    E[~es_foto] = energias_k[idx]
+    E[~es_foto] = np.interp(rng.random(n_C), cdf, energias_k)
     return E, es_foto, dict(N=N, P_int=P_int, P_f=P_f, n_int=n_int, n_f=n_f, n_C=n_C, n_paso=N - n_int)
 
 
@@ -262,13 +263,11 @@ def suavizar(y, m=5):
 
 
 # ----------------------------------------------------------------------------
-# Diagnóstico del Modelo B (solo para el análisis de la pregunta 2)
+# Nota sobre el Modelo B
 # ----------------------------------------------------------------------------
-def diagnostico_modelo_B(mu_f, mu_C):
-    pf = 0.5 - np.exp(-mu_f * T_CM)
-    pc = 0.5 - np.exp(-mu_C * T_CM)
-    p0 = np.exp(-mu_f * T_CM) + np.exp(-mu_C * T_CM)
-    return pf, pc, p0
+# La expresión que se usaba anteriormente para el Modelo B podía producir
+# probabilidades negativas. No se sustituye por otra fórmula sin la definición
+# exacta del Modelo B del enunciado: la simulación principal implementa Modelo A.
 
 
 # ----------------------------------------------------------------------------
@@ -314,8 +313,8 @@ def main():
     for nombre, m in (("f", mu_f), ("C", mu_C), ("total", mu)):
         pr("%-8s %14.5f %14.4f %12.4f" % (nombre, m, 1 / m, T_CM * m))
     pr("t = %.2f cm;  P_int = 1 - exp(-mu t) = %.4f;  P_paso = %.4f" % (T_CM, 1 - np.exp(-mu * T_CM), np.exp(-mu * T_CM)))
-    pf_b, pc_b, p0_b = diagnostico_modelo_B(mu_f, mu_C)
-    pr("Modelo B con estos mu:  P_f = %.4f,  P_C = %.4f,  P_0 = %.4f  (suman %.4f)" % (pf_b, pc_b, p0_b, pf_b + pc_b + p0_b))
+    pr("Modelo B: diagnóstico omitido; la expresión anterior producía probabilidades negativas.")
+    pr("           Para implementarlo correctamente se necesita la definición exacta del enunciado.")
     pr("=" * 74)
 
     # ---- Simulación ----
@@ -375,11 +374,18 @@ def main():
         factor = max_exp / max_sim
         pr("Punto 7a: altura máxima del fondo Compton experimental (suavizada, %.0f-%.0f keV) = %.1f cuentas/canal" % (VENTANA_COMPTON_KEV[0], VENTANA_COMPTON_KEV[1], max_exp))
         pr("          factor de normalización de la simulación = %.4g" % factor)
-        # posiciones de los fotopicos
-        mascara_pico = ch > 150
-        c_exp_pico = ch[mascara_pico][np.argmax(neto[mascara_pico])] if np.any(mascara_pico) else np.nan
-        c_sim_pico = canales_sim[canales_sim > 150][np.argmax(h_cal[canales_sim > 150])]
-        pr("          fotopico: canal experimental %d, canal simulado %d (662 keV -> canal %.1f con la calibración dada)" % (c_exp_pico, c_sim_pico, (E_GAMMA - CAL_NAI[0]) / CAL_NAI[1]))
+        # Buscar el fotopico en una ventana alrededor de la posición calibrada
+        # de 662 keV, evitando confundirlo con el máximo del continuo Compton.
+        canal_gamma = (E_GAMMA - CAL_NAI[0]) / CAL_NAI[1]
+        sigma_gamma_canales = (fwhm_keV(E_GAMMA) / 2.355) / CAL_NAI[1]
+        semiancho = int(np.ceil(3.0 * sigma_gamma_canales))
+        ventana_pico_exp = np.abs(ch - canal_gamma) <= semiancho
+        ventana_pico_sim = np.abs(canales_sim - canal_gamma) <= semiancho
+        if not np.any(ventana_pico_exp) or not np.any(ventana_pico_sim):
+            raise ValueError("No hay canales suficientes alrededor del fotopico esperado de 662 keV.")
+        c_exp_pico = ch[ventana_pico_exp][np.argmax(neto[ventana_pico_exp])]
+        c_sim_pico = canales_sim[ventana_pico_sim][np.argmax(h_cal[ventana_pico_sim])]
+        pr("          fotopico: canal experimental %d, canal simulado %d (662 keV -> canal %.1f; ventana +/- %d canales)" % (c_exp_pico, c_sim_pico, canal_gamma, semiancho))
 
     # ---- Figuras ----
     if not a.sin_graficas:
@@ -401,8 +407,12 @@ def main():
             fig, ax = plt.subplots(figsize=(9, 5))
             dens_exp = neto / CAL_NAI[1]; dens_sim = h_fwhm.astype(float)
             reg_e = (E_exp > 500); reg_s = (np.arange(N_CANALES_IDEAL) > 500)
-            ax.step(E_exp, dens_exp / dens_exp[reg_e].max(), where="mid", color="C0", lw=1.0, label="experimental (fuente - fondo)")
-            ax.step(np.arange(N_CANALES_IDEAL), dens_sim / dens_sim[reg_s].max(), where="mid", color="C3", lw=1.0, label="simulado con FWHM")
+            max_e = np.max(dens_exp[reg_e]) if np.any(reg_e) else 0.0
+            max_s = np.max(dens_sim[reg_s]) if np.any(reg_s) else 0.0
+            if not np.isfinite(max_e) or not np.isfinite(max_s) or max_e <= 0 or max_s <= 0:
+                raise ValueError("No se puede normalizar el punto 6: máximo de fotopico no positivo o no finito.")
+            ax.step(E_exp, dens_exp / max_e, where="mid", color="C0", lw=1.0, label="experimental (fuente - fondo)")
+            ax.step(np.arange(N_CANALES_IDEAL), dens_sim / max_s, where="mid", color="C3", lw=1.0, label="simulado con FWHM")
             ax.set_xlabel("$E_\\gamma$ (keV)"); ax.set_ylabel("cuentas por keV (normalizado al fotopico)")
             ax.set_xlim(0, 800); ax.legend(); ax.set_title("Espectro del $^{137}$Cs en NaI(Tl): simulación y experimento")
             fig.tight_layout(); fig.savefig(out / "fig_punto6_keV.png", dpi=200); plt.close(fig)
